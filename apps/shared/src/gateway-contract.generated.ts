@@ -581,7 +581,7 @@ export interface ProjectRef {
   name: string
   primary_path?: string | null
 }
-/** ``tui_gateway/server.py::_get_usage`` + ``agent/compaction/context_breakdown.py::context_usage_fields``. */
+/** ``tui_gateway/server.py::_get_usage`` + ``agent/compaction/ui/display.py::context_usage_fields``. */
 export interface Usage {
   model?: string
   input?: number
@@ -1360,6 +1360,7 @@ export interface ConnectorsListParams {
 export interface ConnectorsListResult {
   available: boolean
   connectors: ConnectorRow[]
+  reason?: 'NEEDS_NOUS_AUTH' | null
 }
 export interface ConnectorRow {
   connector: string
@@ -4120,7 +4121,7 @@ export interface SessionContextBreakdownParams {
   session_id: string
   profile?: string | null
 }
-/** ``agent.compaction.context_breakdown.compute_session_context_breakdown`` (empty categories before the agent builds) plus the per-file context manifest (empty until the agent exists). */
+/** ``agent.compaction.ui.display.compute_session_context_breakdown`` (empty categories before the agent builds) plus the per-file context manifest (empty until the agent exists). */
 export interface SessionContextBreakdownResult {
   categories: ContextCategory[]
   context_max: number
@@ -4186,7 +4187,7 @@ export interface SessionCompressResult {
   host_ack?: Record<string, unknown> | null
   [key: string]: unknown
 }
-/** ``agent.compaction.manual_compression_feedback.summarize_manual_compression``. */
+/** ``agent.compaction.ui.display.summarize_manual_compression``. */
 export interface CompressionSummary {
   noop?: boolean
   aborted?: boolean
@@ -5931,7 +5932,7 @@ export interface CanonicalPendingAdmission {
   detached_hold?: CanonicalDetachedHold | null
   input_id: string
   text: string
-  controls?: ('steer' | 'replace')[] | null
+  controls?: ('steer' | 'replace' | 'send_next')[] | null
   steering?: boolean | null
   client?: CanonicalClientLabel | null
   automation?: boolean | null
@@ -6563,6 +6564,18 @@ export interface ReadRangeRequestParams {
   session_id: string
   start?: number | null
   count?: number | null
+  room_id?: string | null
+  profile?: string | null
+}
+/** ``gateway/room_windows.py``: a group-chat member's ``desktop_preview`` open or close. ``cwd`` and ``profile`` are the member's own, for a relative path and for the machine its files are on. ``claim`` changes nothing: of the windows showing the group chat, the first to answer it gets the real request. */
+export interface PreviewTabRequestParams {
+  session_id: string
+  action: 'open' | 'close' | 'claim'
+  room_id: string
+  profile: string
+  cwd?: string
+  url?: string
+  label?: string
 }
 export interface EmptyRequestParams {
   session_id: string
@@ -6581,6 +6594,8 @@ export interface PreviewActRequestParams {
   amount?: number | null
   max?: number | null
   allow_shortcut?: boolean | null
+  room_id?: string | null
+  profile?: string | null
   vault?: PreviewVaultOperation | null
 }
 /** Internal vault transport, never arguments exposed to the model. */
@@ -6901,6 +6916,7 @@ export interface MessageCompletePayload {
   persisted_turn?: PersistedTurn | null
   paused?: boolean | null
   unsaved?: string | null
+  runtime_footer?: string | null
 }
 /** ``prompt_turn._result_status``. */
 export type TurnStatus = 'complete' | 'error' | 'interrupted'
@@ -8184,6 +8200,8 @@ export interface CanonicalRpcMethods {
   'prompt.resolve_unknown': { params: PromptResolveUnknownParams; result: AdmissionStatus }
   /** Release the queued input a Stop held (session.interrupt hold_queue) and let the FIFO run. A no-op when nothing is held. */
   'prompt.resume_queue': { params: CanonicalSessionParams; result: CanonicalSessionHandle }
+  /** Run a still-queued admission next, alone, ahead of the rest of the FIFO, and interrupt the turn running now. It also resumes a queue a Stop held. An admission that already started answers its receipt and interrupts nothing. Refusals: admission_started (it already settled), unsupported_control, not_found. */
+  'prompt.send_queued_next': { params: CanonicalSteerQueuedParams; result: AdmissionStatus }
   /** Hand a still-queued admission's text to the running turn's agent as a steer. The admission reads 'started' with that turn (pending snapshots mark it 'steering') and never runs on its own; it settles terminal 'steered' when the turn completes with its text, else 'interrupted' (its completion frame says 'cancelled', as an interrupted turn's does); a text the turn never consumed goes back to its queue place. Refusals: admission_started (after a delivered transfer ended 'interrupted': field admission_id, detail 'steer_evidence=<state>: ...', as prompt.receipt answers it), session_idle, steer_unavailable (no agent to take it: the admission stays queued), unsupported_control, not_found. */
   'prompt.steer_queued': { params: CanonicalSteerQueuedParams; result: AdmissionStatus }
   'prompt.submit': { params: CanonicalSubmitParams; result: CanonicalSubmitResult }
@@ -8273,6 +8291,7 @@ export const CANONICAL_RPC_METHODS = [
   'prompt.replace_queued',
   'prompt.resolve_unknown',
   'prompt.resume_queue',
+  'prompt.send_queued_next',
   'prompt.steer_queued',
   'prompt.submit',
   'rollback.file_history',
@@ -8331,6 +8350,8 @@ export interface ServerRequestMap {
   'preview.act': { params: PreviewActRequestParams; result: ValueResult }
   /** Read the in-app browser preview's text (JSON text answer). */
   'preview.read': { params: ReadRangeRequestParams; result: ValueResult }
+  /** Open or close a preview tab in the window showing the member's group chat (JSON text answer). */
+  'preview.tab': { params: PreviewTabRequestParams; result: ValueResult }
   /** Masked value for a named env var (skills / setup flows). */
   secret: { params: SecretRequestParams; result: ValueResult }
   /** The onboarding chat's card for one beat; blocks setup_beat until answered (300 s). */
@@ -8366,6 +8387,7 @@ export const SERVER_REQUEST_METHODS = [
   'plugin.request',
   'preview.act',
   'preview.read',
+  'preview.tab',
   'secret',
   'setup_beat',
   'sudo',
